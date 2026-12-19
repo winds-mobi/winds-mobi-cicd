@@ -1,0 +1,61 @@
+name: Build and deploy a development docker image based on the development branch
+
+# Same as build-deploy-production-docker.yaml, but the image is tagged
+# `development` (instead of the semver version and `latest`), so only the
+# container running `ghcr.io/<repo>:development` picks it up.
+# See winds-mobi/winds-mobi-config#4.
+
+on:
+  workflow_call:
+    secrets:
+      WATCHTOWER_HTTP_API_TOKEN:
+        required: true
+
+jobs:
+  build-deploy-development-docker:
+    name: Build and deploy
+    environment: development
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: build-deploy-development-docker-${{ github.repository }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v4
+        with:
+          images: |
+            ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=development
+            type=sha,prefix=development-
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v3
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Update Watchtower containers
+        run: |
+          curl --fail -H "Authorization: Bearer ${{ secrets.WATCHTOWER_HTTP_API_TOKEN }}" https://watchtower.winds.mobi/v1/update
